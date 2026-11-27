@@ -10,7 +10,7 @@ Chapter 1/
 │   └── Analysis.R          # main analysis script
 ├── Data/
 │   ├── Raw/                # untouched source data
-│   │   └── Cancer Medicine Approvals.xlsx
+│   │   └── cancer-medicine-approvals.csv
 │   └── Clean/               # cleaned/processed data written by the script
 └── Output/
     ├── Figures/              # exported plots
@@ -29,5 +29,5 @@ missing are installed from CRAN automatically, then all are loaded with
 
 ## Data
 
-- `Data/Raw/Cancer Medicine Approvals.xlsx` — raw source data, not modified in place.
+- `Data/Raw/cancer-medicine-approvals.csv` — raw source data, not modified in place.
 - `Data/Clean/` — outputs of any cleaning steps performed in `Analysis.R`.
