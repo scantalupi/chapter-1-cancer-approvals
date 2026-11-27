@@ -93,3 +93,100 @@
 
 
 #6 Table
+  #Table 1: Approval characteristics by period, solid cancers, 2006-2025
+    #Solid cancers only: drop haematological sites, and lymphomas/leukaemias/myelomas filed under a solid site
+      heme_loc=c("Bone marrow", "Blood", "Lymph nodes", "Bone marrow / blood", "Bone marrow / lymph nodes",
+                 "Bone marrow / skin", "Multiple organs (post-transplant)")
+      heme_ind="lymphoma(?! kinase)|leuka?emia|myeloma"                #"(?! kinase)" keeps ALK-positive lung cancer
+      tb=df[df$year %in% 2006:2025 & !df$`Cancer location treated` %in% heme_loc &
+            !grepl(heme_ind, df$Indication, ignore.case=TRUE, perl=TRUE), ]
+      tb$period=cut(tb$year, c(2005, 2010, 2015, 2020, 2025),
+                    labels=c("2006--2010", "2011--2015", "2016--2020", "2021--2025"))
+
+    #Cancer location: group the dataset's sites (anything not listed is "Other locations")
+      loc_map=list("Lung"            =c("Lung"),
+                   "Genitourinary"   =c("Kidney", "Bladder", "Bladder / urinary tract", "Prostate"),
+                   "Gastrointestinal"=c("Oesophagus", "Stomach", "Colon", "Colon and rectum", "Liver", "Pancreas",
+                                        "Biliary tract", "Gastrointestinal", "Gastrointestinal tract",
+                                        "Stomach / gastro-oesophageal junction", "Oesophagus / gastro-oesophageal junction",
+                                        "Stomach / oesophagus / gastro-oesophageal junction",
+                                        "Stomach, small intestine, biliary tract"),
+                   "Breast"          =c("Breast"),
+                   "Skin"            =c("Skin"),
+                   "Gynecological"   =c("Ovary", "Ovary / fallopian tube / peritoneum", "Endometrium", "Cervix"),
+                   "Endocrine"       =c("Thyroid", "Adrenal gland"),
+                   "Head and neck"   =c("Head and neck", "Nasopharynx"),
+                   "Tumor agnostic"  =c("Tumour agnostic"))
+      loc=stack(loc_map)
+      tb$location=as.character(loc$ind[match(tb$`Cancer location treated`, loc$values)])
+      tb$location[is.na(tb$location)]="Other locations"
+
+    #Cancer type: curative = adjuvant, neoadjuvant, early-stage, resectable or after-chemoradiotherapy setting
+      lab=gsub("\\s+", " ", paste(tb$Indication, tb$`Full label`))
+      cur_rx=paste("adjuvant treatment|neoadjuvant|following surgery|(following|with) adjuvant chemotherapy",
+                   "early breast cancer|early[- ]stage|complete (tumour )?resection|\\bresectable",
+                   "not progressed[^.]*chemoradi|with chemoradi", sep="|")
+      tb$type=ifelse(grepl(cur_rx, lab, ignore.case=TRUE, perl=TRUE), "Curative", "Advanced")
+
+    #Trial phase and design across all trials of an approval: highest phase (1/2 counts as 2), randomized if any trial is
+      ph=apply(tb[grep(" phase$", names(tb))], 1, paste, collapse=" ")
+      tb$phase=ifelse(grepl("Phase [0-9/]*3", ph), "3", ifelse(grepl("Phase [0-9/]*2", ph), "2",
+               ifelse(grepl("Phase 1", ph), "1", NA)))
+      dz=apply(tb[grep(" design$", names(tb))], 1, paste, collapse=" ")
+      tb$design=ifelse(grepl("(^| )Randomized", dz), "Randomized clinical trial",
+                ifelse(grepl("Single-arm|Non-randomized", dz), "Single-arm trial", NA))
+
+    #Primary end points across all trials (an approval can fall in several groups)
+      ep_rx=c("Overall survival"                 ="overall survival",
+              "Progression-free survival"        ="progression[- ]free survival",
+              "Objective response rate"          ="objective response|overall response",
+              "Other curative setting end points"="(disease|event|recurrence|relapse|metastasis)[- ]free survival|pathological (complete )?response")
+      ep_grp=function(e) { k=which(sapply(ep_rx, grepl, e, ignore.case=TRUE)); if (length(k)) names(ep_rx)[k[1]] else "Other unique end points" }
+      eps=lapply(seq_len(nrow(tb)), function(i) { e=trimws(unlist(tb[i, ep_cols])); e[!is.na(e) & !e %in% c("", "N/A")] })
+      grp=lapply(eps, function(e) unique(vapply(e, ep_grp, "")))
+      ep_hit=sapply(c(names(ep_rx), "Other unique end points"), function(g) sapply(grp, function(x) g %in% x))
+
+      #Footnote lists: each distinct end point in a group, most frequent first
+        ep_list=function(g) {
+          e=unlist(eps); e=e[vapply(e, ep_grp, "")==g]
+          ab=ifelse(grepl("\\(([^ )]+)\\)", e), sub("^[^(]*\\(([^ )]+)\\).*", "\\1", e), sub(" \\(.*", "", e))
+          key=sub("s$", "", tolower(gsub("[^A-Za-z0-9]", "", ab)))      #abbreviation (or name) merges spelling variants
+          e=e[!duplicated(key)][order(-table(key)[key[!duplicated(key)]])]
+          e=gsub("(\\([^ )]*\\))|\\b([A-Z])(?=[a-z])", "\\1\\L\\2", e, perl=TRUE)   #lower case, (abbreviations) kept
+          e=paste(gsub("([%&#_$])", "\\\\\\1", e), collapse="; ")
+          paste0(toupper(substr(e, 1, 1)), substring(e, 2))
+        }
+
+    #Rows: one logical column per category; "Not reported" only appears when data are missing
+      flag=function(v, lv) sapply(lv, function(l) v %in% l)
+      nr=function(m, v) if (anyNA(v)) cbind(m, "Not reported"=is.na(v)) else m
+      colnames(ep_hit)=c(names(ep_rx)[1:3], "Other curative setting end points\\tnote{d}", "Other unique end points\\tnote{e}")
+      sec=list("Cancer location treated"                        =flag(tb$location, c(names(loc_map), "Other locations")),
+               "Cancer type"                                    =flag(tb$type, c("Advanced", "Curative")),
+               "Trial phase"                                    =nr(flag(tb$phase, c("3", "2", "1")), tb$phase),
+               "Trial design"                                   =nr(flag(tb$design, c("Randomized clinical trial", "Single-arm trial")), tb$design),
+               "Trial primary efficacy end point\\tnote{c}"     =nr(ep_hit, ifelse(lengths(eps)>0, 1, NA)))
+
+    #Cells: n (%) with the column n as denominator, 0 without a percentage
+      col_n=c(table(tb$period), Total=nrow(tb))
+      cell=function(hit) { n=c(table(tb$period[hit]), sum(hit)); ifelse(n==0, "0", sprintf("%d (%.1f)", n, 100*n/col_n)) }
+      trow=function(lab, hit) paste0("\\quad ", lab, " & ", paste(cell(hit), collapse=" & "), " \\\\")
+      body=unlist(lapply(seq_along(sec), function(i) c(if (i>1) "\\addlinespace",
+                    paste0("\\multicolumn{6}{@{}l}{", names(sec)[i], "} \\\\"),
+                    mapply(trow, colnames(sec[[i]]), asplit(sec[[i]], 2)))))
+
+      tex=c("% Requires \\usepackage{booktabs,threeparttable}",
+            "\\begin{table}[htbp]", "\\centering", "\\small", "\\begin{threeparttable}",
+            paste0("\\caption{Cancer Medicines Approved by the European Medicines Agency for Solid Cancer Indications, 2006--2025 (N = ", nrow(tb), ")}"),
+            "\\label{tab:approvals}",
+            "\\begin{tabular}{@{}lccccc@{}}", "\\toprule",
+            " & \\multicolumn{5}{c}{No. (\\%)} \\\\", "\\cmidrule(l){2-6}",
+            paste0("Category & ", paste(names(col_n), collapse=" & "), " \\\\"),
+            paste0(" & ", paste0("(\\textit{n} = ", col_n, ")", collapse=" & "), " \\\\"),
+            "\\midrule", body, "\\bottomrule", "\\end{tabular}",
+            "\\begin{tablenotes}[flushleft]", "\\footnotesize",
+            "\\item[c] Primary end points of all trials supporting the approval. An approval can count in more than one end point row, so these percentages can sum to more than 100\\%. The denominator is the number of approvals.",
+            paste0("\\item[d] ", ep_list("Other curative setting end points"), "."),
+            paste0("\\item[e] ", ep_list("Other unique end points"), "."),
+            "\\end{tablenotes}", "\\end{threeparttable}", "\\end{table}")
+      writeLines(tex, file.path(table_path, "Table 1 - Approval characteristics.tex"))
